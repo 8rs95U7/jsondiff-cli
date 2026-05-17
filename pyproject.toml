@@ -1,0 +1,6 @@
+[project]
+name = "jsondiff-cli"
+version = "0.1.0"
+description = "Structural diff for two JSON documents with dotted paths"
+requires-python = ">=3.10"
+authors = [{ name = "Nora Walker" }]
