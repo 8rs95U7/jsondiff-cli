@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 ADDED = "added"
 REMOVED = "removed"
@@ -75,3 +77,77 @@ def format_value(value: Any, limit: int = 60) -> str:
     if len(text) > limit:
         return text[: limit - 3] + "..."
     return text
+
+
+def render_text(changes: Sequence[Change], limit: int = 60) -> str:
+    lines = []
+    for kind, path, before, after in changes:
+        if kind == ADDED:
+            lines.append(f"+ {path} = {format_value(after, limit)}")
+        elif kind == REMOVED:
+            lines.append(f"- {path} = {format_value(before, limit)}")
+        else:
+            lines.append(
+                f"~ {path}: {format_value(before, limit)} -> {format_value(after, limit)}"
+            )
+    if not lines:
+        return "no structural differences\n"
+    return "\n".join(lines) + "\n"
+
+
+def render_json(changes: Sequence[Change]) -> str:
+    payload = [
+        {"kind": kind, "path": path, "before": before, "after": after}
+        for kind, path, before, after in changes
+    ]
+    return json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="jsondiff",
+        description="Compare two JSON documents by structure.",
+    )
+    parser.add_argument("left", type=Path, help="baseline document")
+    parser.add_argument("right", type=Path, help="candidate document")
+    parser.add_argument(
+        "--ignore-keys",
+        default="",
+        help="comma separated keys skipped at any depth",
+    )
+    parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument("--max-value", type=int, default=60)
+    return parser
+
+
+def run(argv: Sequence[str] | None = None, stdout=None, stderr=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    stdout = stdout or sys.stdout
+    stderr = stderr or sys.stderr
+    if args.max_value < 8:
+        print("max-value must be at least 8", file=stderr)
+        return 2
+    try:
+        left = load_document(args.left)
+        right = load_document(args.right)
+    except OSError as exc:
+        print(f"cannot read input: {exc}", file=stderr)
+        return 2
+    except json.JSONDecodeError as exc:
+        print(f"invalid json: {exc}", file=stderr)
+        return 2
+    changes = diff_values(left, right, "", split_keys(args.ignore_keys))
+    if args.format == "json":
+        stdout.write(render_json(changes))
+    else:
+        stdout.write(render_text(changes, args.max_value))
+    return 1 if changes else 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return run(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
